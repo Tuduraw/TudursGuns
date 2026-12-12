@@ -117,9 +117,20 @@ public final class TudursGunsClientConfig {
 		return data.scope_magnification.get(scopeId);
 	}
 
+	/** Remembered in memory; written to the file by saveIfChanged (when the player stops looking through
+	 * the scope, or leaves the world) rather than on every notch of the mouse wheel. */
 	public static void setScopeMagnification(String scopeId, float magnification) {
 		Float previous = data.scope_magnification.put(scopeId, magnification);
 		if (previous == null || previous != magnification) {
+			dirty = true;
+		}
+	}
+
+	private static boolean dirty;
+
+	public static void saveIfChanged() {
+		if (dirty) {
+			dirty = false;
 			save();
 		}
 	}

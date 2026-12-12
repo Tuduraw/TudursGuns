@@ -86,13 +86,16 @@ public class FriendlySoldierEntity extends PathfinderMob implements Soldier {
 	public void tick() {
 		if (this.level() instanceof ServerLevel world && !this.isRemoved()) {
 			this.post = null;
-			if (world.isLoaded(this.postPos)) {
+			// Dying: the post has already let it go (onSoldierDied) - leave it be to finish its death
+			// animation rather than vanish as no longer the post's soldier.
+			if (!this.isDeadOrDying() && world.isLoaded(this.postPos)) {
 				if (!(world.getBlockEntity(this.postPos) instanceof SoldierPostBlockEntity found) || !found.isSoldier(this)) {
 					this.discard();
 					return;
 				}
 				this.post = found;
 				found.equip(this);
+				found.seen(this);
 			}
 		}
 		super.tick();

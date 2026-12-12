@@ -17,9 +17,12 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Marks this mod's OBJ items animated, so inventories draw them every frame instead of reusing the
- * first picture: addon textures load a tick or two after they're first drawn, and animated weapon
- * parts change anyway. */
+/** Marks this mod's OBJ items animated - inventories then draw them every frame instead of reusing
+ * the first picture - while they would otherwise be pictured wrong: until their definition has
+ * arrived and their textures have loaded (addon textures load a tick or two after they're first
+ * drawn). Everything else that changes how they look (attachments, animation counters, ammo) is part
+ * of the special renderer's argument, which inventories compare. Drawing every one of them every
+ * frame would cost a full OBJ submission per item per frame. */
 @Mixin(SpecialModelWrapper.class)
 public abstract class SpecialItemModelAnimatedMixin<T> {
 
@@ -30,7 +33,9 @@ public abstract class SpecialItemModelAnimatedMixin<T> {
 	@Inject(method = "update", at = @At("TAIL"))
 	private void tudursguns$drawEveryFrame(ItemStackRenderState state, ItemStack stack, ItemModelResolver resolver,
 			ItemDisplayContext displayContext, ClientLevel world, ItemOwner heldItemContext, int seed, CallbackInfo ci) {
-		if (this.specialRenderer instanceof ObjHandheldModelRenderer || this.specialRenderer instanceof ObjDefinedItemRenderer) {
+		boolean redraw = this.specialRenderer instanceof ObjHandheldModelRenderer weapon ? weapon.needsRedraw(stack)
+				: this.specialRenderer instanceof ObjDefinedItemRenderer defined && defined.needsRedraw(stack);
+		if (redraw) {
 			state.setAnimated();
 		}
 	}

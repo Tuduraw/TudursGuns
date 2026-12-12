@@ -13,6 +13,7 @@ import com.example.tudursvehiclemod.item.DroneRouteBookItem;
 import com.example.tudursvehiclemod.item.ModComponents;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.NonNullList;
@@ -36,6 +37,8 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerData;
 import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.equipment.Equippable;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -46,7 +49,7 @@ import net.minecraft.world.level.storage.ValueOutput;
  * slots, feeds it from its food slots, and sends another after one is killed.
  *
  * - The soldier wears the post's own stacks (see equip), so the post always shows its gear as it is.
- * - Food: items with a food component are eaten into a store (nutrition + saturation, up to MAX_FOOD),
+ * - Food: items with a food component (but no leftovers - see isFood) are eaten into a store (nutrition + saturation, up to MAX_FOOD),
  *   which the soldier uses at the server config's soldier_food_* rates for what it is doing
  *   (SoldierState.foodPerTick). With the store empty the soldier walks back and waits, and can't fire.
  * - A soldier killed (or lost - missing from a loaded chunk it was last seen in) costs its armor
@@ -96,8 +99,13 @@ public class SoldierPostBlockEntity extends BlockEntity implements Container, Me
 	private List<SoldierWaypoint> route = List.of();
 	/** The book's route as last read (see route()), and the book data it was read from. */
 	private List<SoldierWaypoint> bookRoute = List.of();
-	private String bookRouteData;
+	private String bookRouteWaypoints;
+	private String bookRouteOffset;
 	private BlockPos bookRoutePos;
+	/** The book's route with this.route's wait times (what route() returns), and the this.route it took
+	 * them from (null: build again). Kept, as route() is asked several times a tick. */
+	private List<SoldierWaypoint> mergedRoute = List.of();
+	private List<SoldierWaypoint> mergedFrom;
 	private int engageRange = DEFAULT_ENGAGE_RANGE;
 	private float food;
 	private UUID soldier;
@@ -159,8 +167,10 @@ public class SoldierPostBlockEntity extends BlockEntity implements Container, Me
 			return this.route;
 		}
 		ItemStack book = this.items.get(BOOK_SLOT);
-		String data = book.get(ModComponents.DRONE_ROUTE_WAYPOINTS) + "|" + book.get(ModComponents.DRONE_ROUTE_OFFSET);
-		if (!data.equals(this.bookRouteData) || !this.getBlockPos().equals(this.bookRoutePos)) {
+		String waypoints = book.get(ModComponents.DRONE_ROUTE_WAYPOINTS);
+		String offsetData = book.get(ModComponents.DRONE_ROUTE_OFFSET);
+		if (!Objects.equals(waypoints, this.bookRouteWaypoints) || !Objects.equals(offsetData, this.bookRouteOffset)
+				|| !this.getBlockPos().equals(this.bookRoutePos)) {
 			Vec3i offset = DroneRouteBookItem.tudursvehiclemod$getOffset(book);
 			List<SoldierWaypoint> relative = new ArrayList<>();
 			for (DroneRouteBookWaypoint point : DroneRouteBookItem.tudursvehiclemod$getWaypoints(book)) {
@@ -171,16 +181,45 @@ public class SoldierPostBlockEntity extends BlockEntity implements Container, Me
 						point.z() + offset.getZ() - this.getBlockPos().getZ(), 0).clamped());
 			}
 			this.bookRoute = relative;
-			this.bookRouteData = data;
+			this.bookRouteWaypoints = waypoints;
+			this.bookRouteOffset = offsetData;
 			this.bookRoutePos = this.getBlockPos();
+			this.mergedFrom = null;
 		}
-		List<SoldierWaypoint> withWaits = new ArrayList<>(this.bookRoute.size());
-		for (int i = 0; i < this.bookRoute.size(); i++) {
-			SoldierWaypoint point = this.bookRoute.get(i);
-			int wait = i < this.route.size() ? this.route.get(i).waitTicks() : 0;
-			withWaits.add(new SoldierWaypoint(point.x(), point.y(), point.z(), wait));
+		// this.route is never changed in place, only replaced - so a new list means new wait times.
+		if (this.mergedFrom != this.route) {
+			List<SoldierWaypoint> withWaits = new ArrayList<>(this.bookRoute.size());
+			for (int i = 0; i < this.bookRoute.size(); i++) {
+				SoldierWaypoint point = this.bookRoute.get(i);
+				int wait = i < this.route.size() ? this.route.get(i).waitTicks() : 0;
+				withWaits.add(new SoldierWaypoint(point.x(), point.y(), point.z(), wait));
+			}
+			this.mergedRoute = List.copyOf(withWaits);
+			this.mergedFrom = this.route;
 		}
-		return withWaits;
+		return this.mergedRoute;
+	}
+
+	/** What may go into each slot: a weapon, armor for that armor slot, food, a route book. The screen's
+	 * slots and hoppers (canPlaceItem) both go by this. */
+	public static boolean mayPlace(int slot, ItemStack stack) {
+		if (slot == WEAPON_SLOT) {
+			return HandheldWeaponItem.isWeapon(stack);
+		}
+		if (slot < FOOD_SLOT_START) {
+			Equippable equippable = stack.get(DataComponents.EQUIPPABLE);
+			return equippable != null && equippable.slot() == EQUIPMENT_SLOTS[slot - WEAPON_SLOT];
+		}
+		if (slot < BOOK_SLOT) {
+			return isFood(stack);
+		}
+		return slot == BOOK_SLOT && stack.getItem() instanceof DroneRouteBookItem;
+	}
+
+	/** Food the post can eat. Not food that leaves something behind (a stew's bowl, a honey bottle's
+	 * bottle): eaten from a stack, the leftovers would have nowhere to go. */
+	public static boolean isFood(ItemStack stack) {
+		return stack.has(DataComponents.FOOD) && !stack.has(DataComponents.USE_REMAINDER);
 	}
 
 	private boolean hasBook() {
@@ -200,6 +239,15 @@ public class SoldierPostBlockEntity extends BlockEntity implements Container, Me
 			if (entity.getItemBySlot(EQUIPMENT_SLOTS[i]) != stack) {
 				entity.setItemSlot(EQUIPMENT_SLOTS[i], stack);
 			}
+		}
+	}
+
+	/** Called by the soldier each tick it finds this post: where it was last seen is kept up to date even
+	 * on ticks the post doesn't find it itself, so it isn't missed where it was before. */
+	public void seen(FriendlySoldierEntity entity) {
+		if (isSoldier(entity)) {
+			this.lastSeen = entity.blockPosition();
+			this.missingTicks = 0;
 		}
 	}
 
@@ -298,7 +346,8 @@ public class SoldierPostBlockEntity extends BlockEntity implements Container, Me
 	private void eat() {
 		for (int i = FOOD_SLOT_START; i < FOOD_SLOT_START + FOOD_SLOTS; i++) {
 			ItemStack stack = this.items.get(i);
-			FoodProperties food = stack.get(DataComponents.FOOD);
+			// Leftover-leaving food put in before isFood refused it stays put rather than its leftovers vanish.
+			FoodProperties food = isFood(stack) ? stack.get(DataComponents.FOOD) : null;
 			while (food != null && !stack.isEmpty() && this.food + food.nutrition() <= MAX_FOOD) {
 				this.food = Math.min(MAX_FOOD, this.food + food.nutrition() + food.saturation());
 				stack.shrink(1);
@@ -318,7 +367,9 @@ public class SoldierPostBlockEntity extends BlockEntity implements Container, Me
 			return entity.state();
 		}
 		// Not found: fine if it's somewhere unloaded; gone if it's missing from where it was last seen.
-		if (world.isPositionEntityTicking(this.lastSeen) && ++this.missingTicks > LOST_TICKS) {
+		// A chunk can be entity-ticking before its entities have been loaded from disk - so check both.
+		if (world.isPositionEntityTicking(this.lastSeen) && world.areEntitiesLoaded(ChunkPos.asLong(this.lastSeen))
+				&& ++this.missingTicks > LOST_TICKS) {
 			this.missingTicks = 0;
 			lose();
 			return SoldierState.DOWN;
@@ -331,15 +382,16 @@ public class SoldierPostBlockEntity extends BlockEntity implements Container, Me
 		if (!HandheldWeaponItem.isWeapon(this.items.get(WEAPON_SLOT)) || this.food <= cost) {
 			return;
 		}
+		BlockPos pos = this.getBlockPos();
+		// Room checked before the entity is made: with the space blocked this runs every tick.
+		if (!world.noCollision(ModEntityTypes.SOLDIER.getSpawnAABB(pos.getX() + 0.5, pos.getY() + 1.0, pos.getZ() + 0.5))) {
+			return;
+		}
 		FriendlySoldierEntity entity = ModEntityTypes.SOLDIER.create(world, EntitySpawnReason.MOB_SUMMONED);
 		if (entity == null) {
 			return;
 		}
-		BlockPos pos = this.getBlockPos();
 		entity.snapTo(pos.getX() + 0.5, pos.getY() + 1.0, pos.getZ() + 0.5, world.getRandom().nextFloat() * 360f, 0f);
-		if (!world.noCollision(entity)) {
-			return;
-		}
 		entity.setPost(pos);
 		entity.setPersistenceRequired();
 		equip(entity);
@@ -452,6 +504,12 @@ public class SoldierPostBlockEntity extends BlockEntity implements Container, Me
 		}
 		this.items.set(slot, stack);
 		this.setChanged();
+	}
+
+	/** Hoppers and the like: the same rules as the screen's slots (mayPlace). */
+	@Override
+	public boolean canPlaceItem(int slot, ItemStack stack) {
+		return mayPlace(slot, stack);
 	}
 
 	@Override

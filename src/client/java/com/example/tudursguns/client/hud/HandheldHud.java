@@ -10,6 +10,7 @@ import com.example.tudursguns.item.HandheldWeaponItem;
 import com.example.tudursguns.network.LockStatePayload;
 import com.example.tudursguns.registry.ModComponents;
 import com.example.tudursguns.weapon.Firing;
+import com.example.tudursguns.weapon.AmmoSupply;
 import com.example.tudursguns.weapon.HandheldCombat;
 import com.example.tudursguns.weapon.WeaponModifiers;
 import com.example.tudursvehiclemod.client.hud.HudExecutionContext;
@@ -44,7 +45,7 @@ public final class HandheldHud {
 	private static void render(GuiGraphics context, DeltaTracker tickCounter) {
 		Minecraft client = Minecraft.getInstance();
 		Player player = client.player;
-		if (player == null || client.level == null || player.getVehicle() != null || client.options.hideGui) {
+		if (player == null || client.level == null || player.getVehicle() != null || client.options.hideGui || player.isSpectator()) {
 			return;
 		}
 		ItemStack stack = heldWeapon(player);
@@ -98,7 +99,8 @@ public final class HandheldHud {
 		int reloadTicks = modifiers.reloadTicks(weapon.reloadTicks());
 		variables.put("ammo", (double) stack.getOrDefault(ModComponents.AMMO, 0));
 		variables.put("max_ammo", (double) magazineSize);
-		int reserve = HandheldCombat.availableRounds(player, stack, def);
+		// The synced magazine size (a client on a server reads weapon files from its own packs).
+		int reserve = HandheldCombat.availableRounds(player, AmmoSupply.of(def, magazineSize));
 		variables.put("reserve_ammo", reserve == Integer.MAX_VALUE ? -1.0 : reserve);
 
 		Long reloadUntil = stack.get(ModComponents.RELOAD_UNTIL);

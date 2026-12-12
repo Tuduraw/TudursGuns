@@ -2,6 +2,7 @@ package com.example.tudursguns.entity;
 
 import com.example.tudursguns.armor.ArmorEffects;
 import com.example.tudursguns.registry.ModEntityTypes;
+import com.example.tudursguns.weapon.HandheldCombat;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -51,6 +52,9 @@ public class SmokeCloudEntity extends Entity {
 	private static final int GROW_TICKS = 40;
 	/** Players further than this can't be locking onto anything near the cloud in practice. */
 	private static final double DECOY_PLAYER_RANGE = 256.0;
+	/** Decoys are moved (and added or dropped) this often rather than every tick: a lock takes far
+	 * longer than this to build, and a decoy is a full LivingEntity. */
+	private static final int DECOY_UPDATE_TICKS = 2;
 
 	private final Map<UUID, SmokeDecoyEntity> decoys = new HashMap<>();
 
@@ -118,7 +122,7 @@ public class SmokeCloudEntity extends Entity {
 		if (this.tickCount % 2 == 0) {
 			emitParticles(world);
 		}
-		if (!isSignal()) {
+		if (!isSignal() && this.tickCount % DECOY_UPDATE_TICKS == 0) {
 			updateDecoys(world);
 		}
 		if (kind() == Kind.GAS && this.tickCount % 20 == 0) {
@@ -156,14 +160,16 @@ public class SmokeCloudEntity extends Entity {
 				Math.max(1, count / 6), radius * 0.45, radius * 0.25, radius * 0.45, 0.005);
 	}
 
-	/** Keeps one decoy per nearby player on that player's line of sight inside the cloud (or at the
-	 * cloud's centre when the line misses it). */
+	/** Keeps one decoy per nearby player who could be locking on (HandheldCombat.couldLockOn - nobody
+	 * else would ever target one) on that player's line of sight inside the cloud (or at the cloud's
+	 * centre when the line misses it). */
 	private void updateDecoys(ServerLevel world) {
 		float radius = currentRadius();
 		Vec3 center = this.position().add(0, radius * 0.4, 0);
 		Set<UUID> seen = new HashSet<>();
 		for (ServerPlayer player : world.players()) {
-			if (player.isSpectator() || player.distanceToSqr(center) > DECOY_PLAYER_RANGE * DECOY_PLAYER_RANGE) {
+			if (player.isSpectator() || player.distanceToSqr(center) > DECOY_PLAYER_RANGE * DECOY_PLAYER_RANGE
+					|| !HandheldCombat.couldLockOn(player)) {
 				continue;
 			}
 			seen.add(player.getUUID());

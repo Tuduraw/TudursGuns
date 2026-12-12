@@ -27,9 +27,22 @@ public final class VisionOverlay {
 	private static int flashTicksLeft;
 	private static int flashTicksTotal;
 
+	/** The goggles' tint goes under the crosshair, like the rest of the HUD. Smoke and a flash go before
+	 * the sleep fade instead: that is the first part of the HUD vanilla draws with the HUD hidden (F1),
+	 * and they must block the view then too. */
 	public static void register() {
 		HudElementRegistry.attachElementBefore(VanillaHudElements.CROSSHAIR,
+				Identifier.fromNamespaceAndPath(TudursGuns.MOD_ID, "night_vision_tint"), VisionOverlay::renderTint);
+		HudElementRegistry.attachElementBefore(VanillaHudElements.SLEEP,
 				Identifier.fromNamespaceAndPath(TudursGuns.MOD_ID, "vision_overlay"), VisionOverlay::render);
+	}
+
+	private static void renderTint(GuiGraphics context, DeltaTracker tickCounter) {
+		Minecraft client = Minecraft.getInstance();
+		if (client.player != null && client.options.getCameraType().isFirstPerson()
+				&& ArmorEffects.hasNightVision(client.player)) {
+			context.fill(0, 0, context.guiWidth(), context.guiHeight(), 0x2A20FF50);
+		}
 	}
 
 	public static void flash(float intensity, int durationTicks) {
@@ -54,10 +67,6 @@ public final class VisionOverlay {
 		Minecraft client = Minecraft.getInstance();
 		int width = context.guiWidth();
 		int height = context.guiHeight();
-		if (client.player != null && client.options.getCameraType().isFirstPerson()
-				&& ArmorEffects.hasNightVision(client.player)) {
-			context.fill(0, 0, width, height, 0x2A20FF50);
-		}
 		float smoke = smokeAtCamera(client);
 		if (smoke > 0f) {
 			int alpha = Math.round(Math.min(0.97f, smoke) * 255f);

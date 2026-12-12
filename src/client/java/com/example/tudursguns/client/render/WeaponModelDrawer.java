@@ -84,6 +84,26 @@ public final class WeaponModelDrawer {
 		}
 	}
 
+	/** Whether every texture the weapon (with its fitted attachments) is drawn with has loaded - see
+	 * TextureReadiness and SpecialItemModelAnimatedMixin. */
+	public static boolean texturesReady(HandheldDefinition def, Map<String, Identifier> fitted) {
+		if (!TextureReadiness.isReady(def.texture().orElse(null)) || !TextureReadiness.isReady(def.handling().icon().orElse(null))) {
+			return false;
+		}
+		for (Map.Entry<String, Identifier> entry : fitted.entrySet()) {
+			HandheldDefinition.AttachmentMount mount = def.mountFor(entry.getKey(), entry.getValue());
+			if (mount == null || mount.model().isEmpty()) {
+				continue;
+			}
+			AttachmentDefinition attachment = ModDefinitions.ATTACHMENTS.getAny(entry.getValue());
+			Identifier texture = mount.texture().orElse(attachment != null ? attachment.texture().orElse(null) : null);
+			if (!TextureReadiness.isReady(texture)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	public static void drawObj(SubmitNodeCollector queue, PoseStack matrices, Identifier modelId, Identifier texture,
 			Set<String> hiddenGroups, int light, int overlay) {
 		ObjModel model = ObjModelLoader.get(modelId).orElse(null);
@@ -93,7 +113,9 @@ public final class WeaponModelDrawer {
 			}
 			return;
 		}
-		ObjModel.Triangles triangles = hiddenGroups.isEmpty() ? model.getTriangles() : model.getTrianglesExcluding(hiddenGroups);
+		// getTrianglesExcluding caches per set of hidden groups (the empty set included); getTriangles()
+		// would build a fresh copy of the whole model's geometry on every call.
+		ObjModel.Triangles triangles = model.getTrianglesExcluding(hiddenGroups);
 		VehicleEntityRenderer.renderTriangles(queue, matrices, DitherCutoutLayers.entityDitherCutout(texture),
 				triangles, light, overlay, 0xFFFFFFFF);
 	}
@@ -111,6 +133,14 @@ public final class WeaponModelDrawer {
 
 	/** A unit square in the z = 0.5 plane facing +Z (towards the viewer in inventories), for icons. */
 	private static ObjModel iconQuad;
+	private static ObjModel.Triangles iconTriangles;
+
+	private static ObjModel.Triangles iconTriangles() {
+		if (iconTriangles == null) {
+			iconTriangles = iconQuad().getTriangles();
+		}
+		return iconTriangles;
+	}
 
 	private static ObjModel iconQuad() {
 		if (iconQuad == null) {
@@ -130,7 +160,7 @@ public final class WeaponModelDrawer {
 	 * found the same way as model textures (resource packs, or textures/vehicle/ in an addon folder). */
 	public static void drawIcon(SubmitNodeCollector queue, PoseStack matrices, Identifier texture, int light, int overlay) {
 		VehicleEntityRenderer.renderTriangles(queue, matrices, DitherCutoutLayers.entityDitherCutout(texture),
-				iconQuad().getTriangles(), light, overlay, 0xFFFFFFFF);
+				iconTriangles(), light, overlay, 0xFFFFFFFF);
 	}
 
 	/** Only the named groups of a model (skipping hidden ones), one after another. */

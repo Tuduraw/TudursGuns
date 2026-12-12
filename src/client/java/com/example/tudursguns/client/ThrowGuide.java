@@ -123,7 +123,7 @@ public final class ThrowGuide {
 	private static void renderFuse(GuiGraphics context, DeltaTracker tickCounter) {
 		Minecraft client = Minecraft.getInstance();
 		Player player = client.player;
-		ItemStack stack = player == null || player.getVehicle() != null ? null : heldThrowable(player);
+		ItemStack stack = player == null || player.getVehicle() != null || client.options.hideGui ? null : heldThrowable(player);
 		ThrowableDefinition def = stack == null ? null : ModDefinitions.THROWABLES.getAny(stack.get(ModComponents.THROWABLE));
 		if (def == null) {
 			return;

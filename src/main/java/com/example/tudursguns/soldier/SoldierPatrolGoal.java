@@ -6,6 +6,7 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.util.DefaultRandomPos;
+import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
 
 /** A post's soldier's walking when it isn't fighting: round the post's route (in a loop, waiting at
@@ -23,6 +24,9 @@ public class SoldierPatrolGoal extends Goal {
 	/** A point not reached in this long is skipped. */
 	private static final int GIVE_UP_TICKS = 600;
 	private static final int REPATH_TICKS = 20;
+	/** Least time between plans even when the last path got there (a path that is done as soon as it
+	 * is made must not mean a search every tick). */
+	private static final int MIN_REPATH_TICKS = 5;
 
 	private final FriendlySoldierEntity soldier;
 	private final double speed;
@@ -117,9 +121,15 @@ public class SoldierPatrolGoal extends Goal {
 		this.repathCooldown = 0;
 	}
 
-	/** Heads for target, in steps when it's far - re-planning now and then rather than every tick. */
+	/** Heads for target, in steps when it's far - re-planning now and then rather than every tick. The
+	 * cooldown is only cut short when the last path got where it was going (so the next step follows
+	 * soon): a finished path that fell short, or none found (a point inside walls), would otherwise
+	 * mean a path search every tick. */
 	private void walkTo(Vec3 target) {
-		if (--this.repathCooldown > 0 && !this.soldier.getNavigation().isDone()) {
+		Path path = this.soldier.getNavigation().getPath();
+		boolean reached = this.soldier.getNavigation().isDone() && path != null && path.canReach()
+				&& this.repathCooldown <= REPATH_TICKS - MIN_REPATH_TICKS;
+		if (--this.repathCooldown > 0 && !reached) {
 			return;
 		}
 		this.repathCooldown = REPATH_TICKS;

@@ -15,6 +15,7 @@ Gravity = 0.01
 ; --- Rate of fire and ammunition ---
 ; Round = magazine size, ReloadTime = reload ticks, Delay = ticks between shots (3 = ~6.7 rounds/second).
 Round = 30
+TracerRatio = 5
 ReloadTime = 50
 Delay = 3
 
