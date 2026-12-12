@@ -49,10 +49,11 @@ public final class ModNetworking {
 						}
 					}
 				}));
-		// A player who starts seeing someone already aiming needs to be told.
+		// A player who starts seeing someone is told whether they're aiming - also when they aren't: a
+		// release while out of sight was never sent to them, and would leave the other player raised.
 		EntityTrackingEvents.START_TRACKING.register((trackedEntity, player) -> {
-			if (trackedEntity instanceof ServerPlayer tracked && HandheldCombat.isAimKeyHeld(tracked)) {
-				ServerPlayNetworking.send(player, new PlayerAimPayload(tracked.getId(), true));
+			if (trackedEntity instanceof ServerPlayer tracked) {
+				ServerPlayNetworking.send(player, new PlayerAimPayload(tracked.getId(), HandheldCombat.isAimKeyHeld(tracked)));
 			}
 		});
 

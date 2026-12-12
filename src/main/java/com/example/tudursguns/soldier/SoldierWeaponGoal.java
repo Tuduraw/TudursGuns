@@ -37,6 +37,12 @@ public class SoldierWeaponGoal<T extends PathfinderMob & Soldier> extends Goal {
 	private long nextShotTime;
 	private int burstLeft;
 	private int lockTicks;
+	/** Path re-planning, throttled as in vanilla MeleeAttackGoal: ticks until the next plan, where the
+	 * target stood at the last one (null: plan at once), and whether that plan was a back-off. Planning
+	 * every tick runs a full path search each tick for a target that keeps moving. */
+	private int repathTicks;
+	private Vec3 pathedTargetPos;
+	private boolean pathedAway;
 
 	public SoldierWeaponGoal(T soldier, double moveSpeed) {
 		this.soldier = soldier;
@@ -66,6 +72,7 @@ public class SoldierWeaponGoal<T extends PathfinderMob & Soldier> extends Goal {
 		this.soldier.getNavigation().stop();
 		this.lockTicks = 0;
 		this.burstLeft = 0;
+		this.pathedTargetPos = null;
 	}
 
 	@Override
@@ -85,18 +92,23 @@ public class SoldierWeaponGoal<T extends PathfinderMob & Soldier> extends Goal {
 		if (!visible || distance > this.soldier.engageRange()) {
 			this.soldier.setAimingWeapon(false);
 			this.lockTicks = 0;
-			this.soldier.getNavigation().moveTo(target, this.moveSpeed);
+			if (shouldRepath(target, false)) {
+				planned(target, false, this.soldier.getNavigation().moveTo(target, this.moveSpeed));
+			}
 			return;
 		}
 		if (explosive && distance < EXPLOSIVE_MIN_DISTANCE) {
 			// Back off rather than blow itself up.
-			Vec3 away = this.soldier.position().subtract(target.position()).normalize().scale(4.0);
-			Vec3 to = this.soldier.position().add(away);
-			this.soldier.getNavigation().moveTo(to.x, to.y, to.z, this.moveSpeed);
+			if (shouldRepath(target, true)) {
+				Vec3 away = this.soldier.position().subtract(target.position()).normalize().scale(4.0);
+				Vec3 to = this.soldier.position().add(away);
+				planned(target, true, this.soldier.getNavigation().moveTo(to.x, to.y, to.z, this.moveSpeed));
+			}
 			this.soldier.setAimingWeapon(false);
 			return;
 		}
 		this.soldier.getNavigation().stop();
+		this.pathedTargetPos = null;
 		this.soldier.setAimingWeapon(true);
 		faceTowards(target);
 
@@ -126,6 +138,35 @@ public class SoldierWeaponGoal<T extends PathfinderMob & Soldier> extends Goal {
 		}
 		fire(stack, def, stats, modifiers, target, lockTarget);
 		scheduleNextShot(def, stats, now);
+	}
+
+	/** Whether to plan the way again: at once on switching between closing in and backing off, else once
+	 * the cooldown is over and the target has moved a block or the last path is finished. */
+	private boolean shouldRepath(LivingEntity target, boolean away) {
+		if (this.pathedTargetPos == null || away != this.pathedAway) {
+			return true;
+		}
+		if (--this.repathTicks > 0) {
+			return false;
+		}
+		return this.soldier.getNavigation().isDone() || target.position().distanceToSqr(this.pathedTargetPos) >= 1.0;
+	}
+
+	/** Sets the cooldown after a plan: 4-10 ticks, longer for a far target, and longer still when no
+	 * path was found (as MeleeAttackGoal does). */
+	private void planned(LivingEntity target, boolean away, boolean found) {
+		this.pathedAway = away;
+		this.pathedTargetPos = target.position();
+		double distanceSqr = this.soldier.distanceToSqr(target);
+		this.repathTicks = 4 + this.soldier.getRandom().nextInt(7);
+		if (distanceSqr > 1024.0) {
+			this.repathTicks += 10;
+		} else if (distanceSqr > 256.0) {
+			this.repathTicks += 5;
+		}
+		if (!found) {
+			this.repathTicks += 15;
+		}
 	}
 
 	private void fire(ItemStack stack, HandheldDefinition def, WeaponStats stats, WeaponModifiers modifiers, LivingEntity target,

@@ -6,6 +6,7 @@ import com.example.tudursguns.handheld.ModDefinitions;
 import com.example.tudursguns.registry.ModComponents;
 import java.util.function.Consumer;
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -24,7 +25,9 @@ public class ArmorItem extends DefinedItem<ArmorDefinition> {
 	@Override
 	public void inventoryTick(ItemStack stack, ServerLevel world, Entity entity, EquipmentSlot slot) {
 		ArmorDefinition def = ModDefinitions.ARMOR.getServer(stack.get(ModComponents.ARMOR));
-		if (def != null) {
+		// Rebuilding the components (equippable, sound lookup, attributes) every tick per piece is wasteful:
+		// a stack without them (a /give) gets them now, the rest are re-checked periodically.
+		if (def != null && (!stack.has(DataComponents.EQUIPPABLE) || isComponentCheckTick(world, stack))) {
 			ArmorEffects.applyComponents(stack, def);
 		}
 	}

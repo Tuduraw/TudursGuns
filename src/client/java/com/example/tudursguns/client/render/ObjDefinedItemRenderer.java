@@ -110,6 +110,14 @@ public class ObjDefinedItemRenderer implements SpecialModelRenderer<Identifier> 
 		return this.kind.idOf(stack);
 	}
 
+	/** Whether an inventory must draw this stack every frame instead of reusing its first picture: until
+	 * its definition has arrived and its textures have loaded (see ObjHandheldModelRenderer.needsRedraw). */
+	public boolean needsRedraw(ItemStack stack) {
+		Identifier id = this.kind.idOf(stack);
+		Look look = id == null ? null : this.kind.look(id);
+		return look == null || !TextureReadiness.isReady(look.texture().orElse(null)) || !TextureReadiness.isReady(look.icon().orElse(null));
+	}
+
 	@Override
 	public void submit(Identifier id, ItemDisplayContext displayContext, PoseStack matrices,
 			SubmitNodeCollector queue, int light, int overlay, boolean glint, int outlineColor) {

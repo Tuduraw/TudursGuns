@@ -12,6 +12,8 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -20,10 +22,12 @@ import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -198,18 +202,24 @@ public final class EquipmentActions {
 
 	// ---------------------------------------------------------------- laser designator
 
+	/** Length of the stretches the laser looks for entities in (see laserEntityHit). */
+	private static final double LASER_ENTITY_SEGMENT = 16.0;
+
 	/** Called every tick while held: puts the spot where the player points. */
 	public static void laserTick(ServerPlayer player, EquipmentDefinition def) {
 		ServerLevel world = (ServerLevel) player.level();
 		Vec3 eye = player.getEyePosition();
 		Vec3 look = player.getViewVector(1.0f);
-		double range = def.effectiveRange();
-		BlockHitResult blockHit = world.clip(new ClipContext(eye, eye.add(look.scale(range)),
+		// Only as far as the chunks are loaded and entity-ticking: a clip into chunks beyond view distance
+		// would load (or generate) them synchronously every tick, and a spot there would never tick.
+		double range = loadedRange(world, eye, look, def.effectiveRange());
+		Vec3 end = eye.add(look.scale(range));
+		BlockHitResult blockHit = world.clip(new ClipContext(eye, end,
 				ClipContext.Block.COLLIDER, ClipContext.Fluid.ANY, player));
 		double distance = blockHit.getType() == HitResult.Type.MISS ? range : blockHit.getLocation().distanceTo(eye);
-		Entity entity = lookedAt(player, Entity.class, distance, candidate -> candidate.isPickable() && !(candidate instanceof MarkerEntity));
+		Entity entity = laserEntityHit(player, eye, look, distance);
 		if (entity != null) {
-			distance = Math.max(0.5, entity.getBoundingBox().clip(eye, eye.add(look.scale(range)))
+			distance = Math.max(0.5, entity.getBoundingBox().clip(eye, end)
 					.map(hit -> hit.distanceTo(eye)).orElse(distance));
 		}
 		if (blockHit.getType() == HitResult.Type.MISS && entity == null) {
@@ -224,6 +234,58 @@ public final class EquipmentActions {
 			LASER_SPOTS.put(player.getUUID(), spot);
 		}
 		spot.refresh(world, pos);
+	}
+
+	/** How far along the ray (up to range) every chunk it crosses is entity-ticking: walks the ray's
+	 * chunk columns in order and stops at the first one that isn't. Slightly short of that chunk's
+	 * edge, so a clip to the result never touches it. */
+	private static double loadedRange(ServerLevel world, Vec3 from, Vec3 dir, double range) {
+		int chunkX = SectionPos.blockToSectionCoord(from.x);
+		int chunkZ = SectionPos.blockToSectionCoord(from.z);
+		int stepX = dir.x > 0 ? 1 : -1;
+		int stepZ = dir.z > 0 ? 1 : -1;
+		// Distance along the ray to the next chunk edge on each axis, and between edges.
+		double deltaX = dir.x == 0 ? Double.POSITIVE_INFINITY : 16.0 / Math.abs(dir.x);
+		double deltaZ = dir.z == 0 ? Double.POSITIVE_INFINITY : 16.0 / Math.abs(dir.z);
+		double nextX = dir.x == 0 ? Double.POSITIVE_INFINITY
+				: ((stepX > 0 ? SectionPos.sectionToBlockCoord(chunkX + 1) : SectionPos.sectionToBlockCoord(chunkX)) - from.x) / dir.x;
+		double nextZ = dir.z == 0 ? Double.POSITIVE_INFINITY
+				: ((stepZ > 0 ? SectionPos.sectionToBlockCoord(chunkZ + 1) : SectionPos.sectionToBlockCoord(chunkZ)) - from.z) / dir.z;
+		double entered = 0.0;
+		while (true) {
+			if (!world.isPositionEntityTicking(new BlockPos(SectionPos.sectionToBlockCoord(chunkX), 0,
+					SectionPos.sectionToBlockCoord(chunkZ)))) {
+				return Math.max(0.0, entered - 0.05);
+			}
+			double leave = Math.min(nextX, nextZ);
+			if (leave >= range) {
+				return range;
+			}
+			entered = leave;
+			if (nextX < nextZ) {
+				chunkX += stepX;
+				nextX += deltaX;
+			} else {
+				chunkZ += stepZ;
+				nextZ += deltaZ;
+			}
+		}
+	}
+
+	/** The first pickable entity along the ray within distance. Searched a short stretch at a time,
+	 * nearest first, so each entity query covers a small box instead of one spanning the whole ray. */
+	private static Entity laserEntityHit(ServerPlayer player, Vec3 eye, Vec3 look, double distance) {
+		for (double start = 0.0; start < distance; start += LASER_ENTITY_SEGMENT) {
+			Vec3 from = eye.add(look.scale(start));
+			Vec3 to = eye.add(look.scale(Math.min(distance, start + LASER_ENTITY_SEGMENT)));
+			EntityHitResult hit = ProjectileUtil.getEntityHitResult(player, from, to, new AABB(from, to).inflate(1.0),
+					candidate -> candidate.isPickable() && !candidate.isRemoved() && !(candidate instanceof MarkerEntity),
+					Double.MAX_VALUE);
+			if (hit != null) {
+				return hit.getEntity();
+			}
+		}
+		return null;
 	}
 
 	public static void clearLaser(ServerPlayer player) {

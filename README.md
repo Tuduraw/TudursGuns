@@ -236,6 +236,8 @@
 携帯装備は、次の2つのファイルで定義します。
 
 - 武器ファイル: `assets/<namespace>/weapons/<name>.txt`。前提MODの車両用武器と同じ形式で、`Readme_Weapon.md` を参照してください。
+  - 曳光弾(`TracerRatio`)は携帯武器でも全比率が使えます。弾倉がある武器は弾倉の1発目から数えます(満タンの弾倉の最初の1発は曳光弾)。弾倉がない武器は射手ごとに数えます。収録のサンプルライフルは5発に1発です。
+  - 照明弾(`Illumination*`)、状態異常(`StatusEffect*`)、前提MODのコンフィグのダメージ・爆発の倍率も、携帯武器・投擲物・地雷の弾にそのまま効きます。
 - 携帯装備定義: `data/<namespace>/handheld/<name>.json`
 
 どちらも、MODの jar、データパック・リソースパック、`tudursvehiclemod-addons/<pack>/` に置けます。

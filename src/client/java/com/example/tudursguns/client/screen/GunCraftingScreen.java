@@ -14,7 +14,10 @@ import net.minecraft.util.Util;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Recipe list on the left (result icon and name, grouped under category headings), the selected
  * recipe on the right: its ingredients with how many the player has, and a craft button. Drawn with
@@ -63,6 +66,43 @@ public class GunCraftingScreen extends AbstractContainerScreen<GunCraftingScreen
 	private record Row(String heading, int recipe) {
 	}
 
+	/** The sorted recipe ids, their rows and stacks, built once per definition sync rather than every
+	 * frame (the list is re-sorted, and each result is a new stack, otherwise). */
+	private Map<Identifier, GunRecipeDefinition> cachedRecipes;
+	private Object cachedWeapons;
+	private List<Identifier> ids = List.of();
+	private List<Row> rows = List.of();
+	private final Map<Identifier, ItemStack> results = new HashMap<>();
+	private final Map<GunRecipeDefinition.ItemRef, List<ItemStack>> ingredientStacks = new IdentityHashMap<>();
+
+	private void refreshList() {
+		Map<Identifier, GunRecipeDefinition> recipes = ModDefinitions.GUN_RECIPES.client();
+		Object weapons = ModDefinitions.HANDHELD.client(); // a result weapon's loaded magazine comes from it
+		if (recipes != this.cachedRecipes || weapons != this.cachedWeapons) {
+			this.cachedRecipes = recipes;
+			this.cachedWeapons = weapons;
+			this.ids = GunCrafting.recipeIds(true);
+			this.rows = rows(this.ids);
+			this.results.clear();
+			this.ingredientStacks.clear();
+		}
+	}
+
+	private List<Identifier> ids() {
+		refreshList();
+		return this.ids;
+	}
+
+	private List<Row> rows() {
+		refreshList();
+		return this.rows;
+	}
+
+	private ItemStack result(Identifier id) {
+		refreshList();
+		return this.results.computeIfAbsent(id, key -> this.cachedRecipes.get(key).result().createStack());
+	}
+
 	private List<Row> rows(List<Identifier> ids) {
 		List<Row> rows = new ArrayList<>();
 		String category = null;
@@ -86,7 +126,7 @@ public class GunCraftingScreen extends AbstractContainerScreen<GunCraftingScreen
 
 	/** The server is told the recipe's position in the list (see GunCraftingScreenHandler.onButtonClick). */
 	private void craft() {
-		int index = GunCrafting.recipeIds(true).indexOf(this.selected);
+		int index = ids().indexOf(this.selected);
 		if (index >= 0 && this.minecraft != null && this.minecraft.gameMode != null && this.minecraft.player != null
 				&& this.menu.clickMenuButton(this.minecraft.player, index)) {
 			this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, index);
@@ -117,12 +157,12 @@ public class GunCraftingScreen extends AbstractContainerScreen<GunCraftingScreen
 		int listBottom = listTop + VISIBLE_ROWS * ROW_HEIGHT;
 		context.fill(x + LIST_X - 1, listTop - 1, x + LIST_X + LIST_WIDTH + 1, listBottom + 1, LIST_COLOR);
 
-		List<Identifier> ids = GunCrafting.recipeIds(true);
+		List<Identifier> ids = ids();
 		if (ids.isEmpty()) {
 			context.drawString(this.font, Component.translatable("gui.tudursguns.gun_crafting.no_recipes"), x + LIST_X + 2, listTop + 4, ROW_TEXT, false);
 			return;
 		}
-		List<Row> rows = rows(ids);
+		List<Row> rows = rows();
 		this.scroll = Math.max(0, Math.min(this.scroll, rows.size() - VISIBLE_ROWS));
 		for (int i = 0; i < VISIBLE_ROWS && this.scroll + i < rows.size(); i++) {
 			Row row = rows.get(this.scroll + i);
@@ -138,7 +178,7 @@ public class GunCraftingScreen extends AbstractContainerScreen<GunCraftingScreen
 			} else if (hover) {
 				context.fill(x + LIST_X, rowY, x + LIST_X + LIST_WIDTH, rowY + ROW_HEIGHT, ROW_HOVER);
 			}
-			ItemStack result = ModDefinitions.GUN_RECIPES.client().get(ids.get(row.recipe())).result().createStack();
+			ItemStack result = result(ids.get(row.recipe()));
 			context.renderItem(result, x + LIST_X + 1, rowY + 1);
 			String name = this.font.plainSubstrByWidth(result.getHoverName().getString(), LIST_WIDTH - 22);
 			context.drawString(this.font, name, x + LIST_X + 20, rowY + 5, ids.get(row.recipe()).equals(this.selected) ? TEXT_COLOR : ROW_TEXT, false);
@@ -149,7 +189,7 @@ public class GunCraftingScreen extends AbstractContainerScreen<GunCraftingScreen
 			context.drawString(this.font, Component.translatable("gui.tudursguns.gun_crafting.select"), x + DETAIL_X, listTop + 4, TEXT_COLOR, false);
 			return;
 		}
-		ItemStack result = recipe.result().createStack();
+		ItemStack result = result(this.selected);
 		SlotBackground.draw(context, x + DETAIL_X, listTop);
 		context.renderItem(result, x + DETAIL_X, listTop);
 		context.renderItemDecorations(this.font, result, x + DETAIL_X, listTop);
@@ -181,8 +221,9 @@ public class GunCraftingScreen extends AbstractContainerScreen<GunCraftingScreen
 	}
 
 	/** The stack an ingredient is shown as - a tag cycles through its items once a second. */
-	private static ItemStack displayed(GunRecipeDefinition.ItemRef ingredient) {
-		List<ItemStack> stacks = ingredient.displayStacks();
+	private ItemStack displayed(GunRecipeDefinition.ItemRef ingredient) {
+		refreshList();
+		List<ItemStack> stacks = this.ingredientStacks.computeIfAbsent(ingredient, GunRecipeDefinition.ItemRef::displayStacks);
 		if (stacks.isEmpty()) {
 			return ItemStack.EMPTY;
 		}
@@ -201,7 +242,7 @@ public class GunCraftingScreen extends AbstractContainerScreen<GunCraftingScreen
 			return ItemStack.EMPTY;
 		}
 		if (mouseY >= listTop && mouseY < listTop + 16) {
-			return recipe.result().createStack();
+			return result(this.selected);
 		}
 		for (int i = 0; i < recipe.ingredients().size() && i < VISIBLE_INGREDIENTS; i++) {
 			int rowY = listTop + 22 + i * INGREDIENT_ROW;
@@ -219,10 +260,10 @@ public class GunCraftingScreen extends AbstractContainerScreen<GunCraftingScreen
 		int mouseY = (int) click.y();
 		if (click.button() == 0 && mouseX >= this.leftPos + LIST_X && mouseX < this.leftPos + LIST_X + LIST_WIDTH
 				&& mouseY >= listTop && mouseY < listTop + VISIBLE_ROWS * ROW_HEIGHT) {
-			List<Row> rows = rows(GunCrafting.recipeIds(true));
+			List<Row> rows = rows();
 			int index = this.scroll + (mouseY - listTop) / ROW_HEIGHT;
 			if (index < rows.size() && rows.get(index).heading() == null) {
-				this.selected = GunCrafting.recipeIds(true).get(rows.get(index).recipe());
+				this.selected = ids().get(rows.get(index).recipe());
 			}
 			return true;
 		}

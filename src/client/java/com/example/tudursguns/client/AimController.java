@@ -73,6 +73,7 @@ public final class AimController {
 	}
 
 	public static void reset() {
+		TudursGunsClientConfig.saveIfChanged();
 		REMOTE_AIM_KEY.clear();
 		aiming = false;
 		scoped = false;
@@ -100,7 +101,8 @@ public final class AimController {
 	/** Magnification while aimed down the iron sights, eased in with the raise (1 = none; never while
 	 * looking through a scope, which has its own). */
 	public static float ironSightMagnification(float tickProgress) {
-		if (scoped || ironSightZoom <= 1f) {
+		// Only in first person - in third person the camera isn't looking down the sights.
+		if (scoped || ironSightZoom <= 1f || !Minecraft.getInstance().options.getCameraType().isFirstPerson()) {
 			return 1f;
 		}
 		return 1f + (ironSightZoom - 1f) * AnimationDefinition.Easing.SMOOTH.apply(progress(tickProgress));
@@ -237,6 +239,9 @@ public final class AimController {
 			scoped = lookingThrough && scopeZoom != null && firstPerson;
 		} else {
 			scoped = aiming && aimKeyDown && scopeZoom != null && firstPerson;
+		}
+		if (!scoped) {
+			TudursGunsClientConfig.saveIfChanged(); // the magnification chosen with the wheel
 		}
 
 		float step = raiseTicks <= 0 ? 1f : 1f / raiseTicks;

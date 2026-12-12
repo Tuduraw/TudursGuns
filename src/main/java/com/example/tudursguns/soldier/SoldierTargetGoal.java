@@ -1,6 +1,7 @@
 package com.example.tudursguns.soldier;
 
 import com.example.tudursguns.block.SoldierPostBlockEntity;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -19,9 +20,15 @@ public class SoldierTargetGoal extends Goal {
 	private static final int SEARCH_INTERVAL_TICKS = 10;
 	private static final int RETARGET_INTERVAL_TICKS = 40;
 	private static final double LEASH = 16.0;
+	/** A target out of sight this long is let go (else it would be chased behind a wall forever). */
+	private static final int UNSEEN_TICKS = 80;
 
 	private final FriendlySoldierEntity soldier;
 	private int cooldown;
+	/** What canUse found, for start to take (so the search isn't run twice). */
+	private LivingEntity found;
+	/** Game time the target was last seen. */
+	private long lastSeenTime;
 
 	public SoldierTargetGoal(FriendlySoldierEntity soldier) {
 		this.soldier = soldier;
@@ -34,13 +41,16 @@ public class SoldierTargetGoal extends Goal {
 			return false;
 		}
 		this.cooldown = SEARCH_INTERVAL_TICKS;
-		return find() != null;
+		this.found = find();
+		return this.found != null;
 	}
 
 	@Override
 	public void start() {
-		this.soldier.setTarget(find());
+		this.soldier.setTarget(this.found);
+		this.found = null;
 		this.cooldown = RETARGET_INTERVAL_TICKS;
+		this.lastSeenTime = this.soldier.level().getGameTime();
 	}
 
 	@Override
@@ -48,6 +58,13 @@ public class SoldierTargetGoal extends Goal {
 		LivingEntity target = this.soldier.getTarget();
 		SoldierPostBlockEntity post = this.soldier.post();
 		if (target == null || !target.isAlive() || post == null || !this.soldier.canFight()) {
+			return false;
+		}
+		// Counted in game time: the target selector only checks running goals every other tick.
+		long now = this.soldier.level().getGameTime();
+		if (this.soldier.getSensing().hasLineOfSight(target)) {
+			this.lastSeenTime = now;
+		} else if (now - this.lastSeenTime > UNSEEN_TICKS) {
 			return false;
 		}
 		double range = this.soldier.engageRange() + LEASH;
@@ -62,6 +79,7 @@ public class SoldierTargetGoal extends Goal {
 			LivingEntity nearer = find();
 			if (nearer != null) {
 				this.soldier.setTarget(nearer);
+				this.lastSeenTime = this.soldier.level().getGameTime();
 			}
 		}
 	}
@@ -69,9 +87,13 @@ public class SoldierTargetGoal extends Goal {
 	@Override
 	public void stop() {
 		this.soldier.setTarget(null);
+		this.found = null;
 		this.cooldown = SEARCH_INTERVAL_TICKS;
 	}
 
+	/** The nearest monster that qualifies. The cheap checks filter the box first; the route distance and
+	 * the line-of-sight raycast then run nearest-first, only until one passes - with a long engage range
+	 * the box can hold many monsters. */
 	private LivingEntity find() {
 		SoldierPostBlockEntity post = this.soldier.post();
 		if (post == null) {
@@ -81,19 +103,14 @@ public class SoldierTargetGoal extends Goal {
 		List<LivingEntity> candidates = this.soldier.level().getEntitiesOfClass(LivingEntity.class,
 				new AABB(this.soldier.blockPosition()).inflate(range),
 				entity -> entity instanceof Enemy && entity.isAlive() && !entity.isInvisible()
-						&& this.soldier.distanceToSqr(entity) <= range * range
-						&& distanceToRoute(post, entity.position()) <= range
-						&& this.soldier.hasLineOfSight(entity));
-		LivingEntity nearest = null;
-		double nearestDistance = Double.MAX_VALUE;
+						&& this.soldier.distanceToSqr(entity) <= range * range);
+		candidates.sort(Comparator.comparingDouble((LivingEntity entity) -> this.soldier.distanceToSqr(entity)));
 		for (LivingEntity candidate : candidates) {
-			double distance = this.soldier.distanceToSqr(candidate);
-			if (distance < nearestDistance) {
-				nearestDistance = distance;
-				nearest = candidate;
+			if (distanceToRoute(post, candidate.position()) <= range && this.soldier.hasLineOfSight(candidate)) {
+				return candidate;
 			}
 		}
-		return nearest;
+		return null;
 	}
 
 	/** Distance from pos to the route walked as a loop, or to the post when there's no route. */

@@ -64,7 +64,9 @@ public class ThrowableItem extends DefinedItem<ThrowableDefinition> {
 			return;
 		}
 		if (ThrowableCombat.checkCookedOff(player, stack, def)) {
-			player.releaseUsingItem();
+			// stopUsingItem, not releaseUsingItem: releasing calls releaseUsing, which would throw a second
+			// throwable (fresh fuse) right after the one that just went off in hand.
+			player.stopUsingItem();
 		}
 	}
 

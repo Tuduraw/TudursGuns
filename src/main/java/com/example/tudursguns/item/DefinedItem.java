@@ -7,6 +7,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
@@ -43,6 +44,16 @@ public abstract class DefinedItem<T> extends Item {
 		if (type.isAdvanced()) {
 			textConsumer.accept(Component.literal(id.toString()).withStyle(ChatFormatting.DARK_GRAY));
 		}
+	}
+
+	/** How often (ticks) inventoryTick re-checks components that are costly to rebuild from the
+	 * definition. Stacks that obviously lack them are filled in at once instead. */
+	protected static final int COMPONENT_CHECK_TICKS = 20;
+
+	/** True on this stack's turn for the periodic component check - staggered by stack identity, so
+	 * a full inventory doesn't rebuild everything on the same tick. */
+	protected static boolean isComponentCheckTick(ServerLevel world, ItemStack stack) {
+		return Math.floorMod(world.getGameTime() + System.identityHashCode(stack), COMPONENT_CHECK_TICKS) == 0;
 	}
 
 	/** Sets a component only when it differs - item components filled in from a definition are
